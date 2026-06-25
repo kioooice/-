@@ -16,6 +16,7 @@ import type {
   NotepadSnapshot,
   StorageCleanupResult,
   StorageUsageSnapshot,
+  UpdateItemProcessingInput,
   WorkbenchSnapshot,
 } from "./shared/types";
 
@@ -138,6 +139,9 @@ contextBridge.exposeInMainWorld("brainDesktop", {
   },
   updateItemTitle(itemId: number, title: string): Promise<WorkbenchSnapshot | null> {
     return ipcRenderer.invoke(IPC_CHANNELS.updateItemTitle, itemId, title);
+  },
+  updateItemProcessing(itemId: number, input: UpdateItemProcessingInput): Promise<WorkbenchSnapshot | null> {
+    return ipcRenderer.invoke(IPC_CHANNELS.updateItemProcessing, itemId, input);
   },
   removeBundleEntry(itemId: number, entryPath: string): Promise<WorkbenchSnapshot> {
     return ipcRenderer.invoke(IPC_CHANNELS.removeBundleEntry, itemId, entryPath);

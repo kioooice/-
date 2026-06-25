@@ -41,6 +41,7 @@ Use this file for durable notes that should survive across sessions.
 - Item detail previews are fixed to the current viewport so opening a middle card does not require scrolling back to the top.
 - Automatic desktop capture now has explicit manual/privacy pause state; while paused it will not take screenshots or write automatic capture records.
 - Backend work should be evaluated only after the current desktop stages are done; a first backend version, if needed, is limited to encrypted backup and multi-device sync, not a complex platform.
+- Android mobile work has started under `android/` as a native Kotlin/Jetpack Compose companion app with Room local storage and Android Sharesheet capture for text, links, images, and PDF files.
 
 ## Structure
 

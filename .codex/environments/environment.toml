@@ -26,3 +26,8 @@ command = '''
 Set-Location -LiteralPath 'D:\02-Projects\brain\desktop'
 npm run package
 '''
+
+[[actions]]
+name = "网页同步"
+icon = "run"
+command = "scp -r D:\\02-Projects\\brain\\website-release\\* root@47.112.203.33:/opt/1panel/apps/openresty/openresty/www/sites/main-site/index/"

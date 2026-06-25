@@ -63,8 +63,8 @@ describe("AppShell", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "打开最近添加" }));
-    expect(screen.getByRole("heading", { name: "最近添加" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "打开收件箱" }));
+    expect(screen.getByRole("heading", { name: "收件箱" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "打开设置" }));
     expect(screen.getByRole("heading", { name: "应用设置" })).toBeInTheDocument();
@@ -367,7 +367,7 @@ describe("AppShell", () => {
 
     expect(screen.getByRole("button", { name: "自动监听：关" })).toBeInTheDocument();
     expect(screen.queryByText("Ctrl+Shift+B 收集剪贴板")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("自动监听详情")).toHaveTextContent("进入 最近添加");
+    expect(screen.getByLabelText("自动监听详情")).toHaveTextContent("进入 收件箱推进");
 
     fireEvent.click(screen.getByRole("button", { name: "自动监听：关" }));
 
@@ -391,7 +391,7 @@ describe("AppShell", () => {
     );
 
     expect(screen.getByLabelText("自动监听详情")).toHaveTextContent("监听中");
-    expect(screen.getByLabelText("自动监听详情")).toHaveTextContent("进入 最近添加");
+    expect(screen.getByLabelText("自动监听详情")).toHaveTextContent("进入 收件箱推进");
     expect(screen.queryByLabelText("最近收集")).not.toBeInTheDocument();
   });
 
@@ -429,11 +429,11 @@ describe("AppShell", () => {
     expect(screen.getAllByText("Brand").length).toBeGreaterThan(0);
     expect(screen.queryByText("Default collection box")).not.toBeInTheDocument();
     expect(screen.queryByText("Mood references")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "盒子总览" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "信息加工台" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "展开新建盒子" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "打开盒子 Inbox" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "打开盒子 Brand" })).toBeInTheDocument();
-    expect(screen.getAllByText("Hero ref")).toHaveLength(1);
+    expect(screen.getAllByText("Hero ref").length).toBeGreaterThan(0);
     expect(screen.getByTestId("rail-trash")).toBeInTheDocument();
     expect(container.querySelector(".box-overview-grid")).not.toBeNull();
     expect(container.querySelector(".box-overview-sticker-stack")).not.toBeNull();
@@ -489,7 +489,7 @@ describe("AppShell", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "返回盒子总览" }));
 
-    expect(screen.getByRole("heading", { name: "盒子总览" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "信息加工台" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "打开盒子 Brand" })).toBeInTheDocument();
   });
 
@@ -542,7 +542,6 @@ describe("AppShell", () => {
 
     expect(screen.getByRole("region", { name: "全局搜索结果" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "打开搜索结果 Vector database notes，位于 Research" })).toBeInTheDocument();
-    expect(screen.queryByText("Shopping list")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "打开搜索结果 Vector database notes，位于 Research" }));
 
@@ -599,7 +598,7 @@ describe("AppShell", () => {
   it("keeps today's uncategorized items only in recent additions", () => {
     const today = new Date().toISOString();
 
-    render(
+    const { container } = render(
       <AppShell
         onCaptureText={async () => undefined}
         snapshot={{
@@ -640,21 +639,31 @@ describe("AppShell", () => {
       />
     );
 
-    expect(screen.queryByRole("region", { name: "今天收集" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("加工概览")).toHaveTextContent("今天收了几条1");
+    expect(screen.getByLabelText("加工概览")).toHaveTextContent("收件箱2");
+    expect(screen.getByLabelText("加工概览")).toHaveTextContent("加工中0");
+    expect(screen.getByLabelText("加工概览")).toHaveTextContent("已输出0");
+    expect(screen.getByLabelText("加工概览")).toHaveTextContent("已有输出草稿0");
+    expect(screen.getByLabelText("加工概览")).toHaveTextContent("未完成加工2");
+    expect(screen.getByLabelText("加工概览")).toHaveTextContent("低价值待处理1");
+    expect(screen.getByLabelText("加工概览")).toHaveTextContent("丢弃0");
+    expect(screen.getByRole("heading", { name: "今天先处理这 3 条" })).toBeInTheDocument();
+    const priorityTitles = Array.from(container.querySelectorAll(".priority-card strong")).map((node) => node.textContent);
+    expect(priorityTitles[0]).toBe("Older note");
 
-    fireEvent.click(screen.getByRole("button", { name: "打开最近添加" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开收件箱" }));
 
-    expect(screen.getByRole("button", { name: "查看最近添加 Today inbox note" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看收件箱条目 Today inbox note" })).toBeInTheDocument();
   });
 
-  it("shows recent additions and moves them into a chosen box", async () => {
-    const onMoveItemToBox = vi.fn().mockResolvedValue(undefined);
+  it("updates processing fields from the inbox progress panel", async () => {
+    const onUpdateItemProcessing = vi.fn().mockResolvedValue(undefined);
     const now = new Date().toISOString();
 
     render(
       <AppShell
         onCaptureText={async () => undefined}
-        onMoveItemToBox={onMoveItemToBox}
+        onUpdateItemProcessing={onUpdateItemProcessing}
         snapshot={{
           boxes: [
             { id: 1, name: "收件箱", color: "#f97316", description: "", sortOrder: 0 },
@@ -680,14 +689,165 @@ describe("AppShell", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "打开最近添加" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开收件箱" }));
 
-    expect(screen.getByRole("heading", { name: "最近添加" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "查看最近添加 待分类想法" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "收件箱" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看收件箱条目 待分类想法" })).toBeInTheDocument();
+    expect(screen.getByText("未加工：还没有说明它解决什么问题、能变成什么、下一步做什么。")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("分类 待分类想法 到盒子"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("编辑 待分类想法 的触发点"), { target: { value: "这句话有延展性" } });
+    fireEvent.change(screen.getByLabelText("编辑 待分类想法 的关联问题"), { target: { value: "下一篇文章写什么" } });
+    fireEvent.change(screen.getByLabelText("编辑 待分类想法 的可转化方向"), { target: { value: "article" } });
+    fireEvent.change(screen.getByLabelText("编辑 待分类想法 的我的判断"), { target: { value: "值得先加工" } });
+    fireEvent.change(screen.getByLabelText("编辑 待分类想法 的下一步动作"), { target: { value: "先写出开头提纲" } });
+    fireEvent.change(screen.getByLabelText("编辑 待分类想法 的加工状态"), { target: { value: "processing" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存 待分类想法 的加工信息" }));
 
-    expect(onMoveItemToBox).toHaveBeenCalledWith(81, 2);
+    await waitFor(() =>
+      expect(onUpdateItemProcessing).toHaveBeenCalledWith(81, {
+        trigger: "这句话有延展性",
+        problem: "下一篇文章写什么",
+        transformDirection: "article",
+        judgment: "值得先加工",
+        nextAction: "先写出开头提纲",
+        processingStatus: "processing",
+      })
+    );
+  });
+
+  it("generates, saves, copies, and advances an inbox item with an output draft", async () => {
+    const onCopyText = vi.fn().mockResolvedValue(undefined);
+    const onUpdateItemProcessing = vi.fn().mockResolvedValue(undefined);
+    const now = new Date().toISOString();
+
+    render(
+      <AppShell
+        onCaptureText={async () => undefined}
+        onCopyText={onCopyText}
+        onUpdateItemProcessing={onUpdateItemProcessing}
+        snapshot={{
+          boxes: [
+            { id: 1, name: "收件箱", color: "#f97316", description: "", sortOrder: 0 },
+            { id: 2, name: "项目", color: "#2563eb", description: "", sortOrder: 1 },
+          ],
+          items: [
+            {
+              id: 84,
+              boxId: 1,
+              kind: "text",
+              title: "文章线索",
+              content: "一段可展开的素材",
+              sourceUrl: "",
+              sourcePath: "",
+              trigger: "今天反复想到它",
+              problem: "文章开头怎么写",
+              transformDirection: "article",
+              judgment: "可以先写一个判断段落",
+              nextAction: "先写标题和开头",
+              processingStatus: "processing",
+              bundleCount: 0,
+              sortOrder: 0,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+          panelState: { selectedBoxId: 1 },
+        }}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "打开收件箱" }));
+    fireEvent.click(screen.getByRole("button", { name: "生成 文章线索 的输出草稿" }));
+
+    expect(screen.getByLabelText("文章线索 的输出草稿")).toBeInTheDocument();
+    expect((screen.getByLabelText("文章线索 的输出草稿内容") as HTMLTextAreaElement).value).toContain("标题草案");
+    expect((screen.getByLabelText("文章线索 的输出草稿内容") as HTMLTextAreaElement).value).toContain("下一步写作动作");
+
+    fireEvent.click(screen.getByRole("button", { name: "保存 文章线索 的输出草稿并标记已输出" }));
+    await waitFor(() =>
+      expect(onUpdateItemProcessing).toHaveBeenCalledWith(
+        84,
+        expect.objectContaining({
+          processingStatus: "output",
+          outputDraft: expect.stringContaining("# 文章线索"),
+          outputType: "article",
+          outputCreatedAt: expect.any(String),
+          outputUpdatedAt: expect.any(String),
+        })
+      )
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制 文章线索 的输出草稿" }));
+    await waitFor(() => expect(onCopyText).toHaveBeenCalledWith(expect.stringContaining("核心观点")));
+  });
+
+  it("shows saved output assets on the home panel and filters inbox items", async () => {
+    const onCopyText = vi.fn().mockResolvedValue(undefined);
+    const now = new Date().toISOString();
+
+    render(
+      <AppShell
+        onCaptureText={async () => undefined}
+        onCopyText={onCopyText}
+        snapshot={{
+          boxes: [
+            { id: 1, name: "收件箱", color: "#f97316", description: "", sortOrder: 0 },
+            { id: 2, name: "项目", color: "#2563eb", description: "", sortOrder: 1 },
+          ],
+          items: [
+            {
+              id: 85,
+              boxId: 1,
+              kind: "text",
+              title: "旧条目",
+              content: "旧条目",
+              sourceUrl: "",
+              sourcePath: "",
+              bundleCount: 0,
+              sortOrder: 0,
+              createdAt: "2026-04-08T00:00:00.000Z",
+              updatedAt: "2026-04-08T00:00:00.000Z",
+            },
+            {
+              id: 86,
+              boxId: 1,
+              kind: "text",
+              title: "已输出条目",
+              content: "可复用的内容",
+              sourceUrl: "",
+              sourcePath: "",
+              transformDirection: "article",
+              processingStatus: "output",
+              outputDraft: "# 已输出条目",
+              outputType: "article",
+              outputCreatedAt: now,
+              outputUpdatedAt: now,
+              bundleCount: 0,
+              sortOrder: 1,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+          panelState: { selectedBoxId: 1 },
+        }}
+      />
+    );
+
+    expect(screen.getByRole("heading", { name: "最近已输出" })).toBeInTheDocument();
+    expect(screen.getByText("# 已输出条目")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "复制已输出草稿 已输出条目" }));
+    await waitFor(() => expect(onCopyText).toHaveBeenCalledWith("# 已输出条目"));
+    fireEvent.click(screen.getByRole("button", { name: "查看已输出条目 已输出条目 的详情" }));
+    expect(screen.getByLabelText("已输出条目 的已保存输出草稿")).toHaveValue("# 已输出条目");
+
+    fireEvent.click(screen.getByRole("button", { name: "打开收件箱" }));
+    fireEvent.click(screen.getByRole("button", { name: "已有输出" }));
+    expect(screen.getByRole("button", { name: "已有输出" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("已输出条目 的输出草稿内容")).toHaveValue("# 已输出条目");
+
+    fireEvent.click(screen.getByRole("button", { name: "低价值待处理" }));
+    expect(screen.getByLabelText("旧条目 的加工提示")).toBeInTheDocument();
+    expect(screen.queryByLabelText("已输出条目 的加工提示")).not.toBeInTheDocument();
   });
 
   it("deletes a recent addition from the recent additions panel", () => {
@@ -723,8 +883,8 @@ describe("AppShell", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "打开最近添加" }));
-    fireEvent.click(screen.getByRole("button", { name: "删除最近添加 剪贴板图片" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开收件箱" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除收件箱条目 剪贴板图片" }));
 
     expect(onDeleteItem).toHaveBeenCalledWith(83);
   });
@@ -760,8 +920,8 @@ describe("AppShell", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "打开最近添加" }));
-    fireEvent.click(screen.getByRole("button", { name: "查看最近添加 剪贴板图片" }));
+    fireEvent.click(screen.getByRole("button", { name: "打开收件箱" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看收件箱条目 剪贴板图片" }));
 
     expect(screen.getByLabelText("工作台图片预览层")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "剪贴板图片 预览大图" })).toBeInTheDocument();

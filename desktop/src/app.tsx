@@ -15,6 +15,7 @@ import type {
   NotepadSnapshot,
   StorageCleanupResult,
   StorageUsageSnapshot,
+  UpdateItemProcessingInput,
   WorkbenchSnapshot,
 } from "./shared/types";
 
@@ -856,6 +857,24 @@ export function App() {
     }
   }
 
+  async function handleUpdateItemProcessing(itemId: number, input: UpdateItemProcessingInput) {
+    try {
+      const nextSnapshot = await window.brainDesktop.updateItemProcessing(itemId, input);
+      if (!nextSnapshot) {
+        pushToast({ message: "更新加工信息失败", tone: "error" });
+        return;
+      }
+
+      setSnapshot(nextSnapshot);
+      pushToast({ message: "已更新加工信息" });
+    } catch (cause) {
+      pushToast({
+        message: cause instanceof Error ? cause.message : "更新加工信息失败",
+        tone: "error",
+      });
+    }
+  }
+
   async function handleMoveItemToBox(itemId: number, boxId: number) {
     try {
       const nextSnapshot = await window.brainDesktop.moveItemToBox(itemId, boxId);
@@ -1076,6 +1095,7 @@ export function App() {
         onDeleteItem={handleDeleteItem}
         onDeleteItems={handleBulkDeleteItems}
         onRenameItem={handleRenameItem}
+        onUpdateItemProcessing={handleUpdateItemProcessing}
         onRemoveBundleEntry={handleRemoveBundleEntry}
         onOpenPath={handleOpenPath}
         onOpenExternal={handleOpenExternal}

@@ -10,10 +10,14 @@ import type {
   BundleEntry,
   ClearBoxItemsKind,
   Item,
+  ItemNextAction,
+  ItemProcessingStatus,
+  ItemTransformDirection,
   LocalSearchSnapshot,
   NotepadSnapshot,
   StorageCleanupResult,
   StorageUsageSnapshot,
+  UpdateItemProcessingInput,
   WorkbenchSnapshot,
 } from "../shared/types";
 import { matchesNormalizedSearch } from "../shared/search-normalization";
@@ -47,6 +51,7 @@ export type DesktopStore = {
   clearBoxItems: (boxId: number, kind: ClearBoxItemsKind) => WorkbenchSnapshot;
   deleteItem: (itemId: number) => WorkbenchSnapshot;
   updateItemTitle: (itemId: number, title: string) => WorkbenchSnapshot | null;
+  updateItemProcessing: (itemId: number, input: UpdateItemProcessingInput) => WorkbenchSnapshot | null;
   removeBundleEntry: (bundleItemId: number, entryPath: string) => WorkbenchSnapshot;
   groupItems: (sourceItemId: number, targetItemId: number) => WorkbenchSnapshot;
   moveItemToBox: (itemId: number, boxId: number) => WorkbenchSnapshot;
@@ -61,6 +66,17 @@ export type DesktopStore = {
 
 export function createStore(filename: string): DesktopStore {
   const BOX_COLORS = ["#f97316", "#2563eb", "#16a34a", "#dc2626", "#d97706", "#0891b2"];
+  const ITEM_PROCESSING_STATUSES = new Set<ItemProcessingStatus>(["inbox", "processing", "output", "discarded"]);
+  const ITEM_TRANSFORM_DIRECTIONS = new Set<ItemTransformDirection>([
+    "",
+    "article",
+    "project",
+    "document",
+    "prompt",
+    "case",
+    "opinion",
+    "todo",
+  ]);
   const imageCaptureDirectory = resolve(dirname(filename), "image-captures");
   const imageThumbnailDirectory = resolve(dirname(filename), "image-thumbnails");
   const db = new Database(filename);
@@ -83,6 +99,16 @@ export function createStore(filename: string): DesktopStore {
       source_path text not null default '',
       thumbnail_path text not null default '',
       capture_fingerprint text not null default '',
+      trigger text not null default '',
+      problem text not null default '',
+      transform_direction text not null default '',
+      judgment text not null default '',
+      next_action text not null default '',
+      processing_status text not null default 'inbox',
+      output_draft text not null default '',
+      output_type text not null default '',
+      output_created_at text not null default '',
+      output_updated_at text not null default '',
       sort_order integer not null default 0,
       created_at text not null default '',
       updated_at text not null default ''
@@ -130,6 +156,16 @@ export function createStore(filename: string): DesktopStore {
     "alter table items add column updated_at text not null default ''",
     "alter table items add column bundle_parent_item_id integer",
     "alter table items add column capture_fingerprint text not null default ''",
+    "alter table items add column trigger text not null default ''",
+    "alter table items add column problem text not null default ''",
+    "alter table items add column transform_direction text not null default ''",
+    "alter table items add column judgment text not null default ''",
+    "alter table items add column next_action text not null default ''",
+    "alter table items add column processing_status text not null default 'inbox'",
+    "alter table items add column output_draft text not null default ''",
+    "alter table items add column output_type text not null default ''",
+    "alter table items add column output_created_at text not null default ''",
+    "alter table items add column output_updated_at text not null default ''",
     "alter table auto_capture_entries add column thumbnail_path text not null default ''",
   ]) {
     try {
@@ -179,6 +215,20 @@ export function createStore(filename: string): DesktopStore {
     } catch {
       return false;
     }
+  }
+
+  function normalizeProcessingStatus(value: string | null | undefined): ItemProcessingStatus {
+    return ITEM_PROCESSING_STATUSES.has(value as ItemProcessingStatus) ? (value as ItemProcessingStatus) : "inbox";
+  }
+
+  function normalizeTransformDirection(value: string | null | undefined): ItemTransformDirection {
+    return ITEM_TRANSFORM_DIRECTIONS.has(value as ItemTransformDirection)
+      ? (value as ItemTransformDirection)
+      : "";
+  }
+
+  function normalizeNextAction(value: string | null | undefined): ItemNextAction {
+    return value?.trim() ?? "";
   }
 
   function deriveTextTitle(input: string) {
@@ -590,9 +640,25 @@ export function createStore(filename: string): DesktopStore {
       .all() as Box[];
     const rawItems = db
       .prepare(
-        "select items.id, items.box_id as boxId, items.bundle_parent_item_id as bundleParentId, items.kind, items.title, items.content, items.source_url as sourceUrl, items.source_path as sourcePath, items.thumbnail_path as thumbnailPath, coalesce(bundle_entry_counts.bundleEntryCount, 0) as bundleEntryCount, items.sort_order as sortOrder, items.created_at as createdAt, items.updated_at as updatedAt from items left join (select bundle_item_id, count(*) as bundleEntryCount from bundle_entries group by bundle_item_id) bundle_entry_counts on bundle_entry_counts.bundle_item_id = items.id order by items.box_id asc, coalesce(items.bundle_parent_item_id, items.id) asc, items.sort_order asc, items.id desc"
+        "select items.id, items.box_id as boxId, items.bundle_parent_item_id as bundleParentId, items.kind, items.title, items.content, items.source_url as sourceUrl, items.source_path as sourcePath, items.thumbnail_path as thumbnailPath, items.trigger, items.problem, items.transform_direction as transformDirection, items.judgment, items.next_action as nextAction, items.processing_status as processingStatus, items.output_draft as outputDraft, items.output_type as outputType, items.output_created_at as outputCreatedAt, items.output_updated_at as outputUpdatedAt, coalesce(bundle_entry_counts.bundleEntryCount, 0) as bundleEntryCount, items.sort_order as sortOrder, items.created_at as createdAt, items.updated_at as updatedAt from items left join (select bundle_item_id, count(*) as bundleEntryCount from bundle_entries group by bundle_item_id) bundle_entry_counts on bundle_entry_counts.bundle_item_id = items.id order by items.box_id asc, coalesce(items.bundle_parent_item_id, items.id) asc, items.sort_order asc, items.id desc"
       )
-      .all() as Array<Item & { bundleParentId: number | null; bundleEntryCount: number; thumbnailPath: string }>;
+      .all() as Array<
+        Item & {
+          bundleParentId: number | null;
+          bundleEntryCount: number;
+          thumbnailPath: string;
+          trigger: string | null;
+          problem: string | null;
+          transformDirection: string | null;
+          judgment: string | null;
+          nextAction: string | null;
+          processingStatus: string | null;
+          outputDraft: string | null;
+          outputType: string | null;
+          outputCreatedAt: string | null;
+          outputUpdatedAt: string | null;
+        }
+      >;
     const bundleChildCounts = rawItems.reduce<Record<number, number>>((counts, item) => {
       if (item.bundleParentId != null) {
         counts[item.bundleParentId] = (counts[item.bundleParentId] ?? 0) + 1;
@@ -602,6 +668,16 @@ export function createStore(filename: string): DesktopStore {
     const items = rawItems.map(({ bundleEntryCount, thumbnailPath, ...item }) => ({
       ...item,
       bundleParentId: item.bundleParentId ?? null,
+      trigger: item.trigger ?? "",
+      problem: item.problem ?? "",
+      transformDirection: normalizeTransformDirection(item.transformDirection),
+      judgment: item.judgment ?? "",
+      nextAction: normalizeNextAction(item.nextAction),
+      processingStatus: normalizeProcessingStatus(item.processingStatus),
+      outputDraft: item.outputDraft ?? "",
+      outputType: normalizeTransformDirection(item.outputType),
+      outputCreatedAt: item.outputCreatedAt ?? "",
+      outputUpdatedAt: item.outputUpdatedAt ?? "",
       thumbnailUrl: item.kind === "image" && thumbnailPath ? getImageDisplayUrl(thumbnailPath) : undefined,
       bundleCount: bundleEntryCount + (bundleChildCounts[item.id] ?? 0),
     })) as Item[];
@@ -1342,6 +1418,60 @@ export function createStore(filename: string): DesktopStore {
         set title = ?, updated_at = ?
         where id = ?
       `).run(trimmed, nowIso(), itemId) as { changes?: number };
+
+      return Number(result.changes ?? 0) > 0 ? readWorkbenchSnapshot() : null;
+    },
+    updateItemProcessing(itemId: number, input: UpdateItemProcessingInput): WorkbenchSnapshot | null {
+      const currentItem = db
+        .prepare(
+          "select output_draft as outputDraft, output_type as outputType, output_created_at as outputCreatedAt, output_updated_at as outputUpdatedAt from items where id = ?"
+        )
+        .get(itemId) as
+        | {
+            outputDraft: string | null;
+            outputType: string | null;
+            outputCreatedAt: string | null;
+            outputUpdatedAt: string | null;
+          }
+        | undefined;
+      if (!currentItem) {
+        return null;
+      }
+
+      const nextTimestamp = nowIso();
+      const nextOutputDraft = input.outputDraft === undefined ? currentItem.outputDraft ?? "" : input.outputDraft.trim();
+      const nextOutputType =
+        input.outputType === undefined
+          ? normalizeTransformDirection(currentItem.outputType)
+          : normalizeTransformDirection(input.outputType);
+      const nextOutputCreatedAt =
+        input.outputCreatedAt === undefined ? currentItem.outputCreatedAt ?? "" : input.outputCreatedAt.trim();
+      const nextOutputUpdatedAt =
+        input.outputUpdatedAt === undefined
+          ? currentItem.outputUpdatedAt ?? ""
+          : input.outputUpdatedAt.trim() || nextTimestamp;
+      const result = db
+        .prepare(
+          `
+        update items
+        set trigger = ?, problem = ?, transform_direction = ?, judgment = ?, next_action = ?, processing_status = ?, output_draft = ?, output_type = ?, output_created_at = ?, output_updated_at = ?, updated_at = ?
+        where id = ?
+      `
+        )
+        .run(
+          input.trigger.trim(),
+          input.problem.trim(),
+          normalizeTransformDirection(input.transformDirection),
+          input.judgment.trim(),
+          normalizeNextAction(input.nextAction),
+          normalizeProcessingStatus(input.processingStatus),
+          nextOutputDraft,
+          nextOutputType,
+          nextOutputCreatedAt,
+          nextOutputUpdatedAt,
+          nextTimestamp,
+          itemId
+        ) as { changes?: number };
 
       return Number(result.changes ?? 0) > 0 ? readWorkbenchSnapshot() : null;
     },

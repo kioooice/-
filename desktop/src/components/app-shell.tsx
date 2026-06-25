@@ -5,11 +5,25 @@ import type {
   AutoCaptureSnapshot,
   BundleEntry,
   ClearBoxItemsKind,
+  ItemProcessingStatus,
+  ItemTransformDirection,
   LocalSearchResult,
   NotepadSnapshot,
   StorageUsageSnapshot,
+  UpdateItemProcessingInput,
   WorkbenchSnapshot,
 } from "../shared/types";
+import {
+  assessItemProcessing,
+  buildOutputDraft,
+  getInboxPriority,
+  getItemProcessingInput,
+  getTodayPriority,
+  hasSavedOutput,
+  isLowValuePending,
+  matchesInboxFilter,
+  type InboxFilter,
+} from "../shared/item-processing";
 import { matchesNormalizedSearch } from "../shared/search-normalization";
 import { resolveDroppedFilePaths } from "../dropped-file-paths";
 import { BoxRail } from "./box-rail";
@@ -67,6 +81,80 @@ function formatLocalDateTime(value: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function getProcessingStatusLabel(status: ItemProcessingStatus | undefined) {
+  switch (status) {
+    case "processing":
+      return "加工中";
+    case "output":
+      return "已输出";
+    case "discarded":
+      return "丢弃";
+    default:
+      return "收件箱";
+  }
+}
+
+function getProcessingCompletenessLabel(completeness: "unprocessed" | "partial" | "processed") {
+  switch (completeness) {
+    case "partial":
+      return "部分加工";
+    case "processed":
+      return "已完成加工";
+    default:
+      return "未加工";
+  }
+}
+
+function isSameLocalDay(left: Date, right: Date) {
+  return (
+    left.getFullYear() === right.getFullYear()
+    && left.getMonth() === right.getMonth()
+    && left.getDate() === right.getDate()
+  );
+}
+
+const TRANSFORM_DIRECTION_OPTIONS: Array<{ value: ItemTransformDirection; label: string }> = [
+  { value: "", label: "未指定" },
+  { value: "article", label: "文章" },
+  { value: "project", label: "项目" },
+  { value: "document", label: "文档" },
+  { value: "prompt", label: "提示词" },
+  { value: "case", label: "案例" },
+  { value: "opinion", label: "观点" },
+  { value: "todo", label: "待办" },
+];
+
+const PROCESSING_STATUS_OPTIONS: Array<{ value: ItemProcessingStatus; label: string }> = [
+  { value: "inbox", label: "收件箱" },
+  { value: "processing", label: "加工中" },
+  { value: "output", label: "已输出" },
+  { value: "discarded", label: "丢弃" },
+];
+
+const INBOX_FILTER_OPTIONS: Array<{ value: InboxFilter; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "lowValue", label: "低价值待处理" },
+  { value: "unfinished", label: "未完成加工" },
+  { value: "processing", label: "加工中" },
+  { value: "output", label: "已输出" },
+  { value: "savedOutput", label: "已有输出" },
+  { value: "discarded", label: "已丢弃" },
+];
+
+function getTransformDirectionLabel(direction: ItemTransformDirection | undefined) {
+  return TRANSFORM_DIRECTION_OPTIONS.find((option) => option.value === (direction ?? ""))?.label ?? "未指定";
+}
+
+function getOutputDraftPreview(draft: string | null | undefined) {
+  const normalized = draft?.trim() ?? "";
+  if (!normalized) {
+    return "还没有保存输出草稿。";
+  }
+
+  const compact = normalized.replace(/\s+/g, " ").trim();
+  return compact.length > 120 ? `${compact.slice(0, 120).trimEnd()}...` : compact;
 }
 
 function formatStorageBytes(bytes: number) {
@@ -176,6 +264,7 @@ type AppShellProps = {
   onClearBoxItems?: (boxId: number, kind: ClearBoxItemsKind) => Promise<void>;
   onDeleteItem?: (itemId: number) => Promise<void>;
   onRenameItem?: (itemId: number, title: string) => Promise<void>;
+  onUpdateItemProcessing?: (itemId: number, input: UpdateItemProcessingInput) => Promise<void>;
   onRemoveBundleEntry?: (itemId: number, entryPath: string) => Promise<void>;
   onOpenPath?: (path: string) => Promise<void>;
   onOpenExternal?: (url: string) => Promise<void>;
@@ -248,6 +337,7 @@ export function AppShell({
   onClearBoxItems = async () => undefined,
   onDeleteItem = async () => undefined,
   onRenameItem = async () => undefined,
+  onUpdateItemProcessing = async () => undefined,
   onRemoveBundleEntry = async () => undefined,
   onOpenPath = async () => undefined,
   onOpenExternal = async () => undefined,
@@ -304,6 +394,11 @@ export function AppShell({
   const [creatingBox, setCreatingBox] = useState(false);
   const [newBoxName, setNewBoxName] = useState("");
   const [globalSearchQuery, setGlobalSearchQuery] = useState("");
+  const [inboxFilter, setInboxFilter] = useState<InboxFilter>("all");
+  const [expandedOutputItemId, setExpandedOutputItemId] = useState<number | null>(null);
+  const [processingDrafts, setProcessingDrafts] = useState<Record<number, UpdateItemProcessingInput>>({});
+  const [outputDrafts, setOutputDrafts] = useState<Record<number, string>>({});
+  const [savingProcessingItemIds, setSavingProcessingItemIds] = useState<Record<number, boolean>>({});
   const [aiApiKeyDraft, setAiApiKeyDraft] = useState("");
   const [aiBaseUrlDraft, setAiBaseUrlDraft] = useState(aiProviderConfig?.baseUrl ?? "https://api.deepseek.com");
   const [aiModelDraft, setAiModelDraft] = useState(aiProviderConfig?.model ?? "deepseek-v4-flash");
@@ -371,15 +466,80 @@ export function AppShell({
 
   const currentBox = snapshot.boxes.find((box) => box.id === selectedBoxId);
   const recentStagingBox = sortedBoxes[0] ?? null;
-  const recentItems = snapshot.items
+  const topLevelItems = snapshot.items.filter((item) => item.bundleParentId == null);
+  const today = new Date();
+  const recentItems = topLevelItems
     .filter((item) => item.boxId === recentStagingBox?.id && item.bundleParentId == null)
     .sort((left, right) => {
+      const priorityDelta = getInboxPriority(left, today) - getInboxPriority(right, today);
+      if (priorityDelta !== 0) {
+        return priorityDelta;
+      }
       const createdAtDelta = new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
       if (createdAtDelta !== 0) {
         return createdAtDelta;
       }
       return right.id - left.id;
     });
+  const todayCapturedCount = topLevelItems.filter((item) => {
+    const createdAt = new Date(item.createdAt);
+    return !Number.isNaN(createdAt.getTime()) && isSameLocalDay(createdAt, today);
+  }).length;
+  const inboxCount = topLevelItems.filter((item) => (item.processingStatus ?? "inbox") === "inbox").length;
+  const processingCount = topLevelItems.filter((item) => (item.processingStatus ?? "inbox") === "processing").length;
+  const outputCount = topLevelItems.filter((item) => (item.processingStatus ?? "inbox") === "output").length;
+  const discardedCount = topLevelItems.filter((item) => (item.processingStatus ?? "inbox") === "discarded").length;
+  const unfinishedProcessingCount = topLevelItems.filter((item) => {
+    const status = item.processingStatus ?? "inbox";
+    if (status === "output" || status === "discarded") {
+      return false;
+    }
+
+    return assessItemProcessing(item).completeness !== "processed";
+  }).length;
+  const lowValuePendingCount = topLevelItems.filter((item) => isLowValuePending(item, today)).length;
+  const outputAssetItems = topLevelItems
+    .filter((item) => hasSavedOutput(item))
+    .sort((left, right) => {
+      const rightTimestamp = new Date(right.outputUpdatedAt || right.outputCreatedAt || right.updatedAt).getTime();
+      const leftTimestamp = new Date(left.outputUpdatedAt || left.outputCreatedAt || left.updatedAt).getTime();
+      if (rightTimestamp !== leftTimestamp) {
+        return rightTimestamp - leftTimestamp;
+      }
+      return right.id - left.id;
+    });
+  const savedOutputCount = outputAssetItems.length;
+  const todayPriorityItems = topLevelItems
+    .filter((item) => (item.processingStatus ?? "inbox") !== "discarded")
+    .sort((left, right) => {
+      const priorityDelta = getTodayPriority(left, today) - getTodayPriority(right, today);
+      if (priorityDelta !== 0) {
+        return priorityDelta;
+      }
+
+      const assessmentDelta = assessItemProcessing(left).filledCount - assessItemProcessing(right).filledCount;
+      if (assessmentDelta !== 0) {
+        return assessmentDelta;
+      }
+
+      const createdAtDelta = new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
+      if (createdAtDelta !== 0) {
+        return createdAtDelta;
+      }
+
+      return right.id - left.id;
+    })
+    .slice(0, 3);
+  const filteredRecentItems = recentItems.filter((item) =>
+    matchesInboxFilter(
+      {
+        ...getProcessingPreviewItem(item),
+        outputDraft: item.outputDraft,
+      },
+      inboxFilter,
+      today
+    )
+  );
   const sortedNotepadGroups = useMemo(
     () =>
       [...notepadSnapshot.groups].sort((left, right) => {
@@ -575,12 +735,105 @@ export function AppShell({
     }
   }
 
-  async function handleRecentItemMove(itemId: number, boxId: number) {
-    if (!boxId || boxId === recentStagingBox?.id) {
+  function getProcessingDraftValue(item: WorkbenchSnapshot["items"][number]) {
+    return processingDrafts[item.id] ?? getItemProcessingInput(item);
+  }
+
+  function getProcessingPreviewItem(item: WorkbenchSnapshot["items"][number]) {
+    return {
+      ...item,
+      ...getProcessingDraftValue(item),
+    };
+  }
+
+  function getCurrentOutputDraft(item: WorkbenchSnapshot["items"][number]) {
+    return outputDrafts[item.id] ?? item.outputDraft ?? "";
+  }
+
+  function updateProcessingDraft(
+    itemId: number,
+    key: keyof UpdateItemProcessingInput,
+    value: UpdateItemProcessingInput[keyof UpdateItemProcessingInput]
+  ) {
+    const sourceItem = topLevelItems.find((item) => item.id === itemId);
+    if (!sourceItem) {
       return;
     }
 
-    await onMoveItemToBox(itemId, boxId);
+    setProcessingDrafts((current) => ({
+      ...current,
+      [itemId]: {
+        ...(current[itemId] ?? getItemProcessingInput(sourceItem)),
+        [key]: value,
+      },
+    }));
+  }
+
+  function generateOutputDraft(item: WorkbenchSnapshot["items"][number]) {
+    const nextDraft = buildOutputDraft(getProcessingPreviewItem(item));
+    setOutputDrafts((current) => ({
+      ...current,
+      [item.id]: nextDraft,
+    }));
+    return nextDraft;
+  }
+
+  async function copyOutputDraft(item: WorkbenchSnapshot["items"][number]) {
+    const nextDraft = getCurrentOutputDraft(item) || generateOutputDraft(item);
+    await onCopyText(nextDraft);
+  }
+
+  async function saveOutputDraft(
+    item: WorkbenchSnapshot["items"][number],
+    options: { markAsOutput?: boolean } = {}
+  ) {
+    const nextDraft = getCurrentOutputDraft(item) || generateOutputDraft(item);
+    const timestamp = new Date().toISOString();
+    await submitItemProcessing(item, {
+      processingStatus: options.markAsOutput ? "output" : getProcessingPreviewItem(item).processingStatus,
+      outputDraft: nextDraft,
+      outputType: getProcessingPreviewItem(item).transformDirection,
+      outputCreatedAt: timestamp,
+      outputUpdatedAt: timestamp,
+    });
+  }
+
+  async function submitItemProcessing(
+    item: WorkbenchSnapshot["items"][number],
+    overrides: Partial<UpdateItemProcessingInput> = {}
+  ) {
+    const nextDraft = {
+      ...getProcessingDraftValue(item),
+      ...overrides,
+    };
+    setSavingProcessingItemIds((current) => ({ ...current, [item.id]: true }));
+    try {
+      await onUpdateItemProcessing(item.id, nextDraft);
+      setProcessingDrafts((current) => {
+        const next = { ...current };
+        delete next[item.id];
+        return next;
+      });
+      setOutputDrafts((current) => {
+        if (!Object.prototype.hasOwnProperty.call(current, item.id)) {
+          return current;
+        }
+
+        if (nextDraft.outputDraft === undefined) {
+          return current;
+        }
+
+        const next = { ...current };
+        next[item.id] = nextDraft.outputDraft;
+        return next;
+      });
+    } finally {
+      setSavingProcessingItemIds((current) => {
+        const next = { ...current };
+        delete next[item.id];
+        return next;
+      });
+    }
   }
 
   async function submitNotepadNote() {
@@ -695,7 +948,7 @@ export function AppShell({
         <header className="canvas-header workspace-home-header">
           <div className="canvas-header-copy">
             <p className="eyebrow">主界面</p>
-            <h1>盒子总览</h1>
+            <h1>信息加工台</h1>
           </div>
           <div className="clipboard-capture-status" aria-label="剪贴板收集状态">
             <button
@@ -708,7 +961,7 @@ export function AppShell({
             </button>
             <div className="clipboard-status-detail" aria-label="自动监听详情">
               <span>{clipboardWatcherRunning ? "监听中" : "已暂停"}</span>
-              <span>进入 最近添加</span>
+              <span>进入 收件箱推进</span>
             </div>
           </div>
           <div className="workspace-home-actions">
@@ -754,6 +1007,177 @@ export function AppShell({
             )}
           </div>
         </header>
+
+        <section className="processing-dashboard" aria-label="加工概览">
+          <article className="processing-metric-card">
+            <span>今天收了几条</span>
+            <strong>{todayCapturedCount}</strong>
+          </article>
+          <article className="processing-metric-card">
+            <span>收件箱</span>
+            <strong>{inboxCount}</strong>
+          </article>
+          <article className="processing-metric-card">
+            <span>加工中</span>
+            <strong>{processingCount}</strong>
+          </article>
+          <article className="processing-metric-card">
+            <span>已输出</span>
+            <strong>{outputCount}</strong>
+          </article>
+          <article className="processing-metric-card">
+            <span>已有输出草稿</span>
+            <strong>{savedOutputCount}</strong>
+          </article>
+          <article className="processing-metric-card processing-metric-card-warning">
+            <span>未完成加工</span>
+            <strong>{unfinishedProcessingCount}</strong>
+          </article>
+          <article className="processing-metric-card processing-metric-card-warning">
+            <span>低价值待处理</span>
+            <strong>{lowValuePendingCount}</strong>
+          </article>
+          <article className="processing-metric-card">
+            <span>丢弃</span>
+            <strong>{discardedCount}</strong>
+          </article>
+        </section>
+
+        <section className="priority-panel" aria-label="今天先处理这 3 条">
+          <header className="priority-panel-header">
+            <div>
+              <p className="eyebrow">今日处理</p>
+              <h2>今天先处理这 3 条</h2>
+            </div>
+          </header>
+          {todayPriorityItems.length > 0 ? (
+            <div className="priority-list">
+              {todayPriorityItems.map((item) => {
+                const title = item.title.trim() || getBoxPreviewKindLabel(item.kind);
+                const processingPreviewItem = getProcessingPreviewItem(item);
+                const assessment = assessItemProcessing(processingPreviewItem);
+                const lowValuePending = isLowValuePending(processingPreviewItem, today);
+                const missingFields = assessment.missingFields.map((field) => field.label).join("、");
+                return (
+                  <article key={`priority-${item.id}`} className="priority-card">
+                    <div className="priority-card-main">
+                      <div className="priority-card-copy">
+                        <strong>{title}</strong>
+                        <span>{getGlobalSearchPreview(item)}</span>
+                      </div>
+                      <span className="recent-item-status">{getProcessingStatusLabel(processingPreviewItem.processingStatus)}</span>
+                    </div>
+                    <p className={lowValuePending ? "priority-card-hint priority-card-hint-warning" : "priority-card-hint"}>
+                      {lowValuePending
+                        ? `推荐原因：这条信息已经超过 7 天未完成加工，仍缺 ${missingFields || "关键信息"}。建议尽快补全、转加工中或丢弃。`
+                        : assessment.completeness === "processed"
+                          ? "推荐原因：加工字段已完整，下一步更适合直接产出。"
+                          : `推荐原因：还缺 ${missingFields || "加工字段"}。`}
+                    </p>
+                    <div className="priority-card-actions">
+                      <button
+                        type="button"
+                        className="box-action-button"
+                        aria-label={`今日优先将 ${title} 标记为加工中`}
+                        onClick={() => void submitItemProcessing(item, { processingStatus: "processing" })}
+                      >
+                        加工中
+                      </button>
+                      <button
+                        type="button"
+                        className="box-action-button"
+                        aria-label={`今日优先将 ${title} 标记为已输出`}
+                        onClick={() => void submitItemProcessing(item, { processingStatus: "output" })}
+                      >
+                        已输出
+                      </button>
+                      <button
+                        type="button"
+                        className="box-action-button"
+                        aria-label={`今日优先丢弃 ${title}`}
+                        onClick={() => void submitItemProcessing(item, { processingStatus: "discarded" })}
+                      >
+                        丢弃
+                      </button>
+                      <button
+                        type="button"
+                        className="box-action-button"
+                        aria-label={`今日优先生成 ${title} 的输出草稿`}
+                        onClick={() => {
+                          generateOutputDraft(item);
+                          setActivePanel("recent");
+                        }}
+                      >
+                        生成输出草稿
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="global-search-empty">
+              <strong>今天没有待推进条目</strong>
+              <span>当前收件箱里的内容已经处理得比较干净。</span>
+            </div>
+          )}
+        </section>
+
+        <section className="output-assets-panel" aria-label="最近已输出">
+          <header className="priority-panel-header">
+            <div>
+              <p className="eyebrow">输出资产</p>
+              <h2>最近已输出</h2>
+            </div>
+          </header>
+          {outputAssetItems.length > 0 ? (
+            <div className="output-assets-list">
+              {outputAssetItems.slice(0, 6).map((item) => (
+                <article key={`asset-${item.id}`} className="output-asset-card">
+                  <div className="output-asset-copy">
+                    <strong>{item.title.trim() || getBoxPreviewKindLabel(item.kind)}</strong>
+                    <span>{getGlobalSearchPreview(item)}</span>
+                  </div>
+                  <div className="output-asset-meta">
+                    <span>{getTransformDirectionLabel(item.outputType || item.transformDirection)}</span>
+                    <span>{formatLocalDateTime(item.outputUpdatedAt || item.outputCreatedAt || item.updatedAt)}</span>
+                  </div>
+                  <p className="priority-card-hint">{getOutputDraftPreview(item.outputDraft)}</p>
+                  <div className="output-asset-actions">
+                    <button
+                      type="button"
+                      className="box-action-button"
+                      aria-label={`复制已输出草稿 ${item.title.trim() || getBoxPreviewKindLabel(item.kind)}`}
+                      onClick={() => void onCopyText(item.outputDraft ?? "")}
+                    >
+                      复制输出草稿
+                    </button>
+                    <button
+                      type="button"
+                      className="box-action-button"
+                      aria-label={`查看已输出条目 ${item.title.trim() || getBoxPreviewKindLabel(item.kind)} 的详情`}
+                      onClick={() => setExpandedOutputItemId((current) => (current === item.id ? null : item.id))}
+                    >
+                      {expandedOutputItemId === item.id ? "收起详情" : "查看详情"}
+                    </button>
+                  </div>
+                  {expandedOutputItemId === item.id ? (
+                    <textarea
+                      readOnly
+                      aria-label={`${item.title.trim() || getBoxPreviewKindLabel(item.kind)} 的已保存输出草稿`}
+                      value={item.outputDraft ?? ""}
+                    />
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="global-search-empty">
+              <strong>还没有保存过输出资产</strong>
+              <span>先在收件箱里生成并保存输出草稿，之后这里会显示最近沉淀下来的结果。</span>
+            </div>
+          )}
+        </section>
 
         <section className="global-search-panel" aria-label="全局查找">
           <label className="global-search-field">
@@ -920,76 +1344,271 @@ export function AppShell({
   const workspacePanel = workspaceView === "home" ? workspaceHomePanel : workspaceDetailPanel;
 
   const recentPanel = (
-    <section className="main-canvas recent-panel" aria-label="最近添加">
+    <section className="main-canvas recent-panel" aria-label="收件箱">
       <header className="canvas-header">
         <div className="canvas-header-copy">
-          <p className="eyebrow">待分类</p>
-          <h1>最近添加</h1>
+          <p className="eyebrow">待加工清单</p>
+          <h1>收件箱</h1>
         </div>
-        <div className="recent-panel-meta">{recentItems.length} 条</div>
+        <div className="recent-panel-meta">{filteredRecentItems.length} 条待推进</div>
       </header>
-      {recentItems.length > 0 ? (
+      <section className="inbox-filter-bar" aria-label="收件箱筛选">
+        {INBOX_FILTER_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            className={inboxFilter === option.value ? "inbox-filter-button active" : "inbox-filter-button"}
+            aria-pressed={inboxFilter === option.value}
+            onClick={() => setInboxFilter(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </section>
+      {filteredRecentItems.length > 0 ? (
         <div className="recent-item-list">
-          {recentItems.map((item) => {
+          {filteredRecentItems.map((item) => {
             const title = item.title.trim() || getBoxPreviewKindLabel(item.kind);
+            const processingDraft = getProcessingDraftValue(item);
+            const processingPreviewItem = getProcessingPreviewItem(item);
+            const processingAssessment = assessItemProcessing(processingPreviewItem);
+            const missingFieldLabels = processingAssessment.missingFields.map((field) => field.label).join("、");
+            const lowValuePending = isLowValuePending(processingPreviewItem, today);
+            const outputDraft = getCurrentOutputDraft(item);
+            const savedOutput = hasSavedOutput(item);
+            const hasVisibleOutputDraft = Boolean(outputDraft.trim());
+            const saving = Boolean(savingProcessingItemIds[item.id]);
             return (
               <article key={item.id} className="recent-item-row">
-                <button
-                  type="button"
-                  className="recent-item-main"
-                  aria-label={`查看最近添加 ${title}`}
-                  onClick={() => {
-                    if (item.kind === "image") {
-                      setPreviewImageItem(item);
-                      return;
-                    }
-
-                    void openBox(item.boxId);
-                  }}
-                >
+                <div className="recent-item-main">
                   <span className="recent-item-kind">{getBoxPreviewKindLabel(item.kind)}</span>
                   <span className="recent-item-copy">
                     <strong>{title}</strong>
                     <span>{getGlobalSearchPreview(item)}</span>
                   </span>
-                </button>
-                <div className="recent-item-actions">
-                  <label className="recent-item-move">
-                    <span>分类到</span>
+                  <span className="recent-item-status">{getProcessingStatusLabel(processingPreviewItem.processingStatus)}</span>
+                </div>
+                <div className="recent-item-insights" aria-label={`${title} 的加工提示`}>
+                  <div className="recent-item-badges">
+                    <span className="recent-item-badge">{getProcessingCompletenessLabel(processingAssessment.completeness)}</span>
+                    <span className="recent-item-badge">
+                      输出方向：{getTransformDirectionLabel(processingPreviewItem.transformDirection)}
+                    </span>
+                    {lowValuePending ? <span className="recent-item-badge recent-item-badge-warning">低价值待处理</span> : null}
+                    {savedOutput ? <span className="recent-item-badge recent-item-badge-success">已有输出</span> : null}
+                  </div>
+                  <p
+                    className={
+                      processingAssessment.completeness === "processed"
+                        ? "recent-item-hint recent-item-hint-success"
+                        : lowValuePending
+                          ? "recent-item-hint recent-item-hint-warning"
+                        : "recent-item-hint"
+                    }
+                  >
+                    {lowValuePending
+                      ? `低价值待处理：这条信息已经超过 7 天未完成加工，仍缺 ${missingFieldLabels || "关键信息"}。建议：补全加工 / 标记加工中 / 丢弃。`
+                      : processingAssessment.completeness === "unprocessed"
+                        ? "未加工：还没有说明它解决什么问题、能变成什么、下一步做什么。"
+                        : processingAssessment.completeness === "partial"
+                          ? `部分加工：还缺 ${missingFieldLabels}。`
+                          : "已完成加工：这条信息已经具备继续输出的基础。"}
+                  </p>
+                </div>
+                <div className="recent-processing-form" aria-label={`加工 ${title}`}>
+                  <label className="recent-processing-field">
+                    <span>触发点</span>
+                    <input
+                      aria-label={`编辑 ${title} 的触发点`}
+                      value={processingDraft.trigger}
+                      onChange={(event) => updateProcessingDraft(item.id, "trigger", event.target.value)}
+                      placeholder="为什么它有意思"
+                    />
+                  </label>
+                  <label className="recent-processing-field">
+                    <span>关联问题</span>
+                    <input
+                      aria-label={`编辑 ${title} 的关联问题`}
+                      value={processingDraft.problem}
+                      onChange={(event) => updateProcessingDraft(item.id, "problem", event.target.value)}
+                      placeholder="它解决我哪个问题"
+                    />
+                  </label>
+                  <label className="recent-processing-field">
+                    <span>可转化方向</span>
                     <select
-                      aria-label={`分类 ${title} 到盒子`}
-                      value=""
-                      onChange={(event) => void handleRecentItemMove(item.id, Number(event.target.value))}
+                      aria-label={`编辑 ${title} 的可转化方向`}
+                      value={processingDraft.transformDirection}
+                      onChange={(event) =>
+                        updateProcessingDraft(item.id, "transformDirection", event.target.value as ItemTransformDirection)
+                      }
                     >
-                      <option value="" disabled>
-                        选择盒子
-                      </option>
-                      {sortedBoxes
-                        .filter((box) => box.id !== recentStagingBox?.id)
-                        .map((box) => (
-                          <option key={box.id} value={box.id}>
-                            {box.name}
-                          </option>
-                        ))}
+                      {TRANSFORM_DIRECTION_OPTIONS.map((option) => (
+                        <option key={option.value || "empty"} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
                     </select>
                   </label>
+                  <label className="recent-processing-field recent-processing-field-wide">
+                    <span>我的判断</span>
+                    <textarea
+                      aria-label={`编辑 ${title} 的我的判断`}
+                      value={processingDraft.judgment}
+                      onChange={(event) => updateProcessingDraft(item.id, "judgment", event.target.value)}
+                      placeholder="我的看法是什么"
+                    />
+                  </label>
+                  <label className="recent-processing-field recent-processing-field-wide">
+                    <span>下一步动作</span>
+                    <input
+                      aria-label={`编辑 ${title} 的下一步动作`}
+                      value={processingDraft.nextAction}
+                      onChange={(event) => updateProcessingDraft(item.id, "nextAction", event.target.value)}
+                      placeholder="比如：先写 300 字提纲"
+                    />
+                  </label>
+                  <label className="recent-processing-field">
+                    <span>加工状态</span>
+                    <select
+                      aria-label={`编辑 ${title} 的加工状态`}
+                      value={processingDraft.processingStatus}
+                      onChange={(event) =>
+                        updateProcessingDraft(item.id, "processingStatus", event.target.value as ItemProcessingStatus)
+                      }
+                    >
+                      {PROCESSING_STATUS_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="recent-item-actions">
+                  <button
+                    type="button"
+                    className="box-action-button"
+                    aria-label={`标记 ${title} 为加工中`}
+                    onClick={() => void submitItemProcessing(item, { processingStatus: "processing" })}
+                    disabled={saving}
+                  >
+                    标记加工中
+                  </button>
+                  <button
+                    type="button"
+                    className="box-action-button"
+                    aria-label={`标记 ${title} 为已输出`}
+                    onClick={() => void submitItemProcessing(item, { processingStatus: "output" })}
+                    disabled={saving}
+                  >
+                    标记已输出
+                  </button>
+                  <button
+                    type="button"
+                    className="box-action-button"
+                    aria-label={`丢弃 ${title}`}
+                    onClick={() => void submitItemProcessing(item, { processingStatus: "discarded" })}
+                    disabled={saving}
+                  >
+                    丢弃
+                  </button>
+                  <button
+                    type="button"
+                    className="box-action-button"
+                    aria-label={`生成 ${title} 的输出草稿`}
+                    onClick={() => generateOutputDraft(item)}
+                  >
+                    生成输出草稿
+                  </button>
+                  <button
+                    type="button"
+                    className="box-action-button"
+                    aria-label={`复制 ${title} 的输出草稿`}
+                    onClick={() => void copyOutputDraft(item)}
+                  >
+                    复制输出草稿
+                  </button>
+                  <button
+                    type="button"
+                    className="box-action-button"
+                    aria-label={`保存 ${title} 的输出草稿`}
+                    onClick={() => void saveOutputDraft(item)}
+                    disabled={saving}
+                  >
+                    保存输出草稿
+                  </button>
+                  <button
+                    type="button"
+                    className="box-action-button"
+                    aria-label={`保存 ${title} 的输出草稿并标记已输出`}
+                    onClick={() => void saveOutputDraft(item, { markAsOutput: true })}
+                    disabled={saving}
+                  >
+                    保存并标记已输出
+                  </button>
+                  <button
+                    type="button"
+                    className="box-action-button"
+                    aria-label={`查看收件箱条目 ${title}`}
+                    onClick={() => {
+                      if (item.kind === "image") {
+                        setPreviewImageItem(item);
+                        return;
+                      }
+
+                      void openBox(item.boxId);
+                    }}
+                  >
+                    查看原卡片
+                  </button>
+                  <button
+                    type="button"
+                    className="box-create-button"
+                    aria-label={`保存 ${title} 的加工信息`}
+                    onClick={() => void submitItemProcessing(item)}
+                    disabled={saving}
+                  >
+                    {saving ? "保存中" : "保存加工"}
+                  </button>
                   <button
                     type="button"
                     className="box-action-button recent-item-delete"
-                    aria-label={`删除最近添加 ${title}`}
+                    aria-label={`删除收件箱条目 ${title}`}
                     onClick={() => void onDeleteItem(item.id)}
                   >
                     删除
                   </button>
                 </div>
+                    {hasVisibleOutputDraft ? (
+                  <div className="recent-output-draft" aria-label={`${title} 的输出草稿`}>
+                    <div className="recent-output-draft-header">
+                      <strong>{getTransformDirectionLabel(item.outputType || processingPreviewItem.transformDirection)}输出草稿</strong>
+                      <span>
+                        {savedOutput
+                          ? `已保存于 ${formatLocalDateTime(item.outputUpdatedAt || item.outputCreatedAt || item.updatedAt)}`
+                          : "这是当前生成但尚未保存的输出草稿。"}
+                      </span>
+                    </div>
+                    <textarea
+                      readOnly
+                      aria-label={`${title} 的输出草稿内容`}
+                      value={outputDraft}
+                    />
+                  </div>
+                ) : null}
               </article>
             );
           })}
         </div>
       ) : (
         <div className="recent-empty-state">
-          <strong>这里暂时没有待分类内容</strong>
-          <span>新的粘贴、拖入和剪贴板收集会先出现在这里。</span>
+          <strong>{inboxFilter === "all" ? "这里暂时没有待加工内容" : "当前筛选下没有匹配条目"}</strong>
+          <span>
+            {inboxFilter === "all"
+              ? "新的粘贴、拖入和剪贴板收集会先以 inbox 状态进入这里，再决定加工、输出还是丢弃。"
+              : "换一个筛选条件，或继续补全加工字段后再看。"}
+          </span>
         </div>
       )}
     </section>
@@ -1297,11 +1916,11 @@ export function AppShell({
       <div className="static-panel-grid">
         <article className="static-panel-card">
           <h2>定位</h2>
-          <p>本地灵感收纳桌面版，围绕盒子、卡片、文件和图片拖入做快速整理。</p>
+          <p>本地每日信息加工器，先收件，再补全判断，最后推进到输出或丢弃。</p>
         </article>
         <article className="static-panel-card">
           <h2>当前形态</h2>
-          <p>界面采用侧栏导航加主工作区结构，专注本地盒子、卡片和剪贴板收集。</p>
+          <p>界面仍保留盒子和卡片，但主流程已经改成收件箱推进、加工字段补全和输出草稿生成。</p>
         </article>
         <article className="static-panel-card">
           <h2>快捷键</h2>

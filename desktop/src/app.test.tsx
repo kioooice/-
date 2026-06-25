@@ -129,6 +129,7 @@ beforeEach(() => {
     clearBoxItems: vi.fn(),
     deleteItem: vi.fn(),
     updateItemTitle: vi.fn(),
+    updateItemProcessing: vi.fn(),
     removeBundleEntry: vi.fn(),
     openPath: vi.fn(),
     openExternal: vi.fn(),
@@ -421,8 +422,8 @@ describe("App", () => {
       });
     });
 
-    expect(await screen.findByText("Watcher note")).toBeInTheDocument();
-    expect(screen.getByLabelText("自动监听详情")).toHaveTextContent("进入 最近添加");
+    expect((await screen.findAllByText("Watcher note")).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("自动监听详情")).toHaveTextContent("进入 收件箱推进");
     expect(screen.queryByLabelText("最近收集")).not.toBeInTheDocument();
   });
 
@@ -1338,7 +1339,7 @@ describe("App", () => {
 
     render(<App />);
     const trash = await screen.findByTestId("rail-trash");
-    await screen.findByText("Delete me");
+    expect((await screen.findAllByText("Delete me")).length).toBeGreaterThan(0);
     await act(async () => {
       await Promise.resolve();
     });
@@ -2230,26 +2231,51 @@ describe("App current workspace flows", () => {
       ],
       panelState: { selectedBoxId: 1 },
     };
-    const movedSnapshot: WorkbenchSnapshot = {
+    const updatedSnapshot: WorkbenchSnapshot = {
       ...baseSnapshot,
-      items: [{ ...baseSnapshot.items[0], boxId: 2 }],
+      items: [
+        {
+          ...baseSnapshot.items[0],
+          trigger: "适合展开",
+          problem: "下一篇文章怎么写",
+          transformDirection: "article",
+          judgment: "值得继续加工",
+          nextAction: "先写成一段开头",
+          processingStatus: "processing",
+        },
+      ],
     };
-    const moveItemToBox = vi.fn().mockResolvedValue(movedSnapshot);
+    const updateItemProcessing = vi.fn().mockResolvedValue(updatedSnapshot);
 
     window.brainDesktop = {
       ...window.brainDesktop,
       bootstrap: vi.fn().mockResolvedValue(baseSnapshot),
       selectBox: vi.fn().mockResolvedValue(baseSnapshot),
-      moveItemToBox,
+      updateItemProcessing,
     };
 
     render(<App />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "打开最近添加" }));
-    fireEvent.change(await screen.findByLabelText("分类 Today idea 到盒子"), { target: { value: "2" } });
+    fireEvent.click(await screen.findByRole("button", { name: "打开收件箱" }));
+    fireEvent.change(await screen.findByLabelText("编辑 Today idea 的触发点"), { target: { value: "适合展开" } });
+    fireEvent.change(await screen.findByLabelText("编辑 Today idea 的关联问题"), { target: { value: "下一篇文章怎么写" } });
+    fireEvent.change(await screen.findByLabelText("编辑 Today idea 的可转化方向"), { target: { value: "article" } });
+    fireEvent.change(await screen.findByLabelText("编辑 Today idea 的我的判断"), { target: { value: "值得继续加工" } });
+    fireEvent.change(await screen.findByLabelText("编辑 Today idea 的下一步动作"), { target: { value: "先写成一段开头" } });
+    fireEvent.change(await screen.findByLabelText("编辑 Today idea 的加工状态"), { target: { value: "processing" } });
+    fireEvent.click(await screen.findByRole("button", { name: "保存 Today idea 的加工信息" }));
 
-    await waitFor(() => expect(moveItemToBox).toHaveBeenCalledWith(91, 2));
-    expect(await screen.findByText("已移到 Research")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(updateItemProcessing).toHaveBeenCalledWith(91, {
+        trigger: "适合展开",
+        problem: "下一篇文章怎么写",
+        transformDirection: "article",
+        judgment: "值得继续加工",
+        nextAction: "先写成一段开头",
+        processingStatus: "processing",
+      })
+    );
+    expect(await screen.findByText("已更新加工信息")).toBeInTheDocument();
   });
 
   it("shows one error toast and keeps the rail move target open when drag moving to a box fails", async () => {
@@ -2427,6 +2453,7 @@ describe("preload bridge", () => {
         clearBoxItems: expect.any(Function),
         deleteItem: expect.any(Function),
         updateItemTitle: expect.any(Function),
+        updateItemProcessing: expect.any(Function),
         removeBundleEntry: expect.any(Function),
         selectBox: expect.any(Function),
         openPath: expect.any(Function),
@@ -2487,6 +2514,7 @@ describe("preload bridge", () => {
       clearBoxItems: (boxId: number, kind: "all" | "text" | "link" | "image" | "file" | "bundle") => Promise<unknown>;
       deleteItem: (itemId: number) => Promise<unknown>;
       updateItemTitle: (itemId: number, title: string) => Promise<unknown>;
+      updateItemProcessing: (itemId: number, input: unknown) => Promise<unknown>;
       removeBundleEntry: (itemId: number, entryPath: string) => Promise<unknown>;
       selectBox: (boxId: number) => Promise<unknown>;
       openPath: (path: string) => Promise<unknown>;
@@ -2566,6 +2594,14 @@ describe("preload bridge", () => {
     await exposedApi.cleanupExpiredAutoCaptures();
     await exposedApi.cleanupOrphanedStorageFiles();
     await exposedApi.searchLocal("预算", 8);
+    await exposedApi.updateItemProcessing(42, {
+      trigger: "触发点",
+      problem: "关联问题",
+      transformDirection: "article",
+      judgment: "我的判断",
+      nextAction: "write",
+      processingStatus: "processing",
+    });
 
     expect(electronMocks.invoke).toHaveBeenNthCalledWith(1, "workbench/bootstrap");
     expect(electronMocks.invoke).toHaveBeenNthCalledWith(2, "notepad/get-snapshot");
@@ -2644,6 +2680,14 @@ describe("preload bridge", () => {
     expect(electronMocks.invoke).toHaveBeenNthCalledWith(48, "storage/cleanup-expired-auto-captures");
     expect(electronMocks.invoke).toHaveBeenNthCalledWith(49, "storage/cleanup-orphaned-files");
     expect(electronMocks.invoke).toHaveBeenNthCalledWith(50, "search/local", "预算", 8);
+    expect(electronMocks.invoke).toHaveBeenNthCalledWith(51, "workbench/update-item-processing", 42, {
+      trigger: "触发点",
+      problem: "关联问题",
+      transformDirection: "article",
+      judgment: "我的判断",
+      nextAction: "write",
+      processingStatus: "processing",
+    });
     expect(electronMocks.on).toHaveBeenCalledWith("auto-capture/changed", expect.any(Function));
     expect(electronMocks.removeListener).toHaveBeenCalledWith("auto-capture/changed", expect.any(Function));
     expect(electronMocks.getPathForFile).toHaveBeenCalledWith(expect.objectContaining({ name: "brief.docx" }));

@@ -5,6 +5,7 @@ import type {
   AiOrganizationSuggestion,
   AiProviderConfigInput,
   ClearBoxItemsKind,
+  UpdateItemProcessingInput,
 } from "../shared/types";
 import { getAiProviderConfigStatus, saveAiProviderConfig, testAiProviderConnection } from "./ai-config";
 import {
@@ -164,6 +165,9 @@ export function registerIpc(
   ipcMain.handle(IPC_CHANNELS.deleteItem, (_event, itemId: number) => store.deleteItem(itemId));
   ipcMain.handle(IPC_CHANNELS.updateItemTitle, (_event, itemId: number, title: string) =>
     store.updateItemTitle(itemId, title)
+  );
+  ipcMain.handle(IPC_CHANNELS.updateItemProcessing, (_event, itemId: number, input: UpdateItemProcessingInput) =>
+    store.updateItemProcessing(itemId, input)
   );
   ipcMain.handle(IPC_CHANNELS.removeBundleEntry, (_event, itemId: number, entryPath: string) =>
     store.removeBundleEntry(itemId, entryPath)

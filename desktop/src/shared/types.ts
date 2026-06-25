@@ -8,6 +8,9 @@ export type Box = {
 
 export type ItemKind = "text" | "link" | "image" | "file" | "bundle";
 export type ClearBoxItemsKind = "all" | ItemKind;
+export type ItemProcessingStatus = "inbox" | "processing" | "output" | "discarded";
+export type ItemTransformDirection = "" | "article" | "project" | "document" | "prompt" | "case" | "opinion" | "todo";
+export type ItemNextAction = string;
 
 export type Item = {
   id: number;
@@ -21,8 +24,31 @@ export type Item = {
   thumbnailUrl?: string;
   bundleCount: number;
   sortOrder: number;
+  trigger?: string;
+  problem?: string;
+  transformDirection?: ItemTransformDirection;
+  judgment?: string;
+  nextAction?: ItemNextAction;
+  processingStatus?: ItemProcessingStatus;
+  outputDraft?: string;
+  outputType?: ItemTransformDirection;
+  outputCreatedAt?: string;
+  outputUpdatedAt?: string;
   createdAt: string;
   updatedAt: string;
+};
+
+export type UpdateItemProcessingInput = {
+  trigger: string;
+  problem: string;
+  transformDirection: ItemTransformDirection;
+  judgment: string;
+  nextAction: ItemNextAction;
+  processingStatus: ItemProcessingStatus;
+  outputDraft?: string;
+  outputType?: ItemTransformDirection;
+  outputCreatedAt?: string;
+  outputUpdatedAt?: string;
 };
 
 export type BundleEntry = {

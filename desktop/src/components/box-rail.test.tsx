@@ -21,6 +21,7 @@ describe("BoxRail", () => {
       />
     );
 
+    expect(screen.getByRole("button", { name: "打开收件箱" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "打开主界面" })).toBeInTheDocument();
     expect(screen.queryByTestId("rail-box-list")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "选择盒子 Inbox" })).not.toBeInTheDocument();

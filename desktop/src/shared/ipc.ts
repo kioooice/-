@@ -35,6 +35,7 @@ export const IPC_CHANNELS = {
   clearBoxItems: "workbench/clear-box-items",
   deleteItem: "workbench/delete-item",
   updateItemTitle: "workbench/update-item-title",
+  updateItemProcessing: "workbench/update-item-processing",
   removeBundleEntry: "workbench/remove-bundle-entry",
   groupItems: "workbench/group-items",
   selectBox: "workbench/select-box",

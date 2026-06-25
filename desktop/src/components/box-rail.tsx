@@ -191,22 +191,22 @@ export function BoxRail({
           <button
             type="button"
             className={
-              activePanel === "workspace"
+              activePanel === "recent"
                 ? "rail-nav-button rail-nav-button-primary active"
                 : "rail-nav-button rail-nav-button-primary"
             }
+            aria-label="打开收件箱"
+            onClick={() => void onSelectPanel("recent")}
+          >
+            收件箱
+          </button>
+          <button
+            type="button"
+            className={activePanel === "workspace" ? "rail-nav-button active" : "rail-nav-button"}
             aria-label="打开主界面"
             onClick={() => void onSelectPanel("workspace")}
           >
             主界面
-          </button>
-          <button
-            type="button"
-            className={activePanel === "recent" ? "rail-nav-button active" : "rail-nav-button"}
-            aria-label="打开最近添加"
-            onClick={() => void onSelectPanel("recent")}
-          >
-            最近添加
           </button>
           <button
             type="button"

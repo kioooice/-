@@ -14,6 +14,7 @@ import type {
   NotepadSnapshot,
   StorageCleanupResult,
   StorageUsageSnapshot,
+  UpdateItemProcessingInput,
   WorkbenchSnapshot,
 } from "./shared/types";
 
@@ -57,6 +58,7 @@ declare global {
       clearBoxItems(boxId: number, kind: ClearBoxItemsKind): Promise<WorkbenchSnapshot>;
       deleteItem(itemId: number): Promise<WorkbenchSnapshot>;
       updateItemTitle(itemId: number, title: string): Promise<WorkbenchSnapshot | null>;
+      updateItemProcessing(itemId: number, input: UpdateItemProcessingInput): Promise<WorkbenchSnapshot | null>;
       removeBundleEntry(itemId: number, entryPath: string): Promise<WorkbenchSnapshot>;
       groupItems(sourceItemId: number, targetItemId: number): Promise<WorkbenchSnapshot>;
       selectBox(boxId: number): Promise<WorkbenchSnapshot>;

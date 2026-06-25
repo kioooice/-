@@ -20,5 +20,11 @@ desktop/.packager-tmp/
 .packager-tmp/
 .skill_runtime/
 .superpowers/
+android/.gradle/
+android/local.properties
+android/**/build/
+promo-video/**/node_modules/
+promo-video/**/logs/
+promo-video/**/renders/
 
 launcher.log

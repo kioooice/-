@@ -23,6 +23,19 @@ npm start
 - `brain-desktop.db`：盒子和卡片数据
 - `brain-ai-config.json`：本机 AI 配置
 
+## Android 预览版
+
+手机端代码在 `android/`，当前是 Android-only 的 Brain Companion：支持本地盒子/卡片、手动记录，以及从浏览器、相册、文件管理器通过系统分享收集文字、链接、图片和 PDF 文件。
+
+```powershell
+cd android
+.\gradlew.bat assembleDebug
+```
+
+调试 APK 输出在：
+
+- `android/app/build/outputs/apk/debug/app-debug.apk`
+
 ## AI 配置
 
 可以在应用的“关于”界面填写 DeepSeek API Key、Base URL 和模型名。
@@ -73,5 +86,6 @@ npm run make
 - React
 - TypeScript
 - SQLite (`better-sqlite3`)
+- Android: Kotlin, Jetpack Compose, Room
 
 旧 Flask 网页端已经移除；后续捕获能力只在 Desktop 方向维护。

@@ -51,6 +51,16 @@ type ItemRow = {
   source_path: string;
   thumbnail_path: string;
   capture_fingerprint: string;
+  trigger?: string;
+  problem?: string;
+  transform_direction?: string;
+  judgment?: string;
+  next_action?: string;
+  processing_status?: string;
+  output_draft?: string;
+  output_type?: string;
+  output_created_at?: string;
+  output_updated_at?: string;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -400,6 +410,16 @@ class FakeDatabase {
             source_path: sourcePath,
             thumbnail_path: thumbnailPath,
             capture_fingerprint: captureFingerprint,
+            trigger: "",
+            problem: "",
+            transform_direction: "",
+            judgment: "",
+            next_action: "",
+            processing_status: "inbox",
+            output_draft: "",
+            output_type: "",
+            output_created_at: "",
+            output_updated_at: "",
             sort_order: sortOrder,
             created_at: createdAt,
             updated_at: updatedAt ?? createdAtOrUpdatedAt,
@@ -433,6 +453,16 @@ class FakeDatabase {
             source_url: sourceUrl,
             source_path: sourcePath,
             capture_fingerprint: "",
+            trigger: "",
+            problem: "",
+            transform_direction: "",
+            judgment: "",
+            next_action: "",
+            processing_status: "inbox",
+            output_draft: "",
+            output_type: "",
+            output_created_at: "",
+            output_updated_at: "",
             sort_order: sortOrder,
             created_at: createdAt,
             updated_at: updatedAt,
@@ -607,6 +637,58 @@ class FakeDatabase {
           item.content = content;
           item.source_path = sourcePath;
           item.thumbnail_path = thumbnailPath;
+          item.updated_at = updatedAt;
+          return { changes: 1 };
+        },
+      };
+    }
+
+    if (sql.includes("select output_draft as outputDraft, output_type as outputType, output_created_at as outputCreatedAt, output_updated_at as outputUpdatedAt from items where id = ?")) {
+      return {
+        get: (itemId: number) => {
+          const item = this.items.find((entry) => entry.id === itemId);
+          return item
+            ? {
+                outputDraft: item.output_draft ?? "",
+                outputType: item.output_type ?? "",
+                outputCreatedAt: item.output_created_at ?? "",
+                outputUpdatedAt: item.output_updated_at ?? "",
+              }
+            : undefined;
+        },
+      };
+    }
+
+    if (sql.includes("set trigger = ?, problem = ?, transform_direction = ?, judgment = ?, next_action = ?, processing_status = ?, output_draft = ?, output_type = ?, output_created_at = ?, output_updated_at = ?, updated_at = ?")) {
+      return {
+        run: (
+          trigger: string,
+          problem: string,
+          transformDirection: string,
+          judgment: string,
+          nextAction: string,
+          processingStatus: string,
+          outputDraft: string,
+          outputType: string,
+          outputCreatedAt: string,
+          outputUpdatedAt: string,
+          updatedAt: string,
+          itemId: number
+        ) => {
+          const item = this.items.find((entry) => entry.id === itemId);
+          if (!item) {
+            return { changes: 0 };
+          }
+          item.trigger = trigger;
+          item.problem = problem;
+          item.transform_direction = transformDirection;
+          item.judgment = judgment;
+          item.next_action = nextAction;
+          item.processing_status = processingStatus;
+          item.output_draft = outputDraft;
+          item.output_type = outputType;
+          item.output_created_at = outputCreatedAt;
+          item.output_updated_at = outputUpdatedAt;
           item.updated_at = updatedAt;
           return { changes: 1 };
         },
@@ -840,11 +922,21 @@ class FakeDatabase {
               bundleParentId: item.bundle_parent_item_id,
               kind: item.kind,
               title: item.title,
-            content: item.content,
-            sourceUrl: item.source_url,
-            sourcePath: item.source_path,
-            thumbnailPath: item.thumbnail_path,
-            sortOrder: item.sort_order,
+              content: item.content,
+              sourceUrl: item.source_url,
+              sourcePath: item.source_path,
+              thumbnailPath: item.thumbnail_path,
+              trigger: item.trigger ?? "",
+              problem: item.problem ?? "",
+              transformDirection: item.transform_direction ?? "",
+              judgment: item.judgment ?? "",
+              nextAction: item.next_action ?? "",
+              processingStatus: item.processing_status ?? "inbox",
+              outputDraft: item.output_draft ?? "",
+              outputType: item.output_type ?? "",
+              outputCreatedAt: item.output_created_at ?? "",
+              outputUpdatedAt: item.output_updated_at ?? "",
+              sortOrder: item.sort_order,
               bundleEntryCount: this.bundleEntries.filter((entry) => entry.bundle_item_id === item.id).length,
               createdAt: item.created_at,
               updatedAt: item.updated_at,
@@ -965,6 +1057,79 @@ describe("createStore", () => {
     expect(snapshot.boxes[0].name).toBe("收件箱");
     expect(snapshot.panelState.selectedBoxId).toBe(snapshot.boxes[0].id);
     expect(snapshot.items).toEqual([]);
+  });
+
+  it("treats legacy items without processing fields as inbox records", () => {
+    FakeDatabase.seedNextItems([
+      {
+        id: 9,
+        box_id: 1,
+        bundle_parent_item_id: null,
+        kind: "text",
+        title: "Legacy note",
+        content: "Legacy note",
+        source_url: "",
+        source_path: "",
+        thumbnail_path: "",
+        capture_fingerprint: "",
+        sort_order: 0,
+        created_at: "2026-04-08T00:00:00.000Z",
+        updated_at: "2026-04-08T00:00:00.000Z",
+      },
+    ]);
+
+    const store = createStore("brain-desktop.db");
+    const snapshot = store.getWorkbenchSnapshot();
+
+    expect(snapshot.items[0]).toEqual(
+      expect.objectContaining({
+        title: "Legacy note",
+        trigger: "",
+        problem: "",
+        transformDirection: "",
+        judgment: "",
+        nextAction: "",
+        processingStatus: "inbox",
+        outputDraft: "",
+        outputType: "",
+        outputCreatedAt: "",
+        outputUpdatedAt: "",
+      })
+    );
+  });
+
+  it("updates processing fields for an existing item", () => {
+    const store = createStore("brain-desktop.db");
+    const created = store.captureTextOrLink("Processor note");
+
+    const updated = store.updateItemProcessing(created.items[0].id, {
+      trigger: "这句话很戳我",
+      problem: "我需要一段博客论点",
+      transformDirection: "article",
+      judgment: "值得展开成文章开头",
+      nextAction: "先写成 300 字草稿",
+      processingStatus: "processing",
+      outputDraft: "# 输出草稿",
+      outputType: "article",
+      outputCreatedAt: "2026-04-08T00:00:00.000Z",
+      outputUpdatedAt: "2026-04-08T00:00:00.000Z",
+    });
+
+    expect(updated?.items[0]).toEqual(
+      expect.objectContaining({
+        title: "Processor note",
+        trigger: "这句话很戳我",
+        problem: "我需要一段博客论点",
+        transformDirection: "article",
+        judgment: "值得展开成文章开头",
+        nextAction: "先写成 300 字草稿",
+        processingStatus: "processing",
+        outputDraft: "# 输出草稿",
+        outputType: "article",
+        outputCreatedAt: "2026-04-08T00:00:00.000Z",
+        outputUpdatedAt: "2026-04-08T00:00:00.000Z",
+      })
+    );
   });
 
   it("stores notepad notes in standalone groups instead of boxes", () => {
